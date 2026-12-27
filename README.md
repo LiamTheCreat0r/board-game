@@ -27,3 +27,7 @@ Ces points ne sont pas fixés par les règles écrites :
 - les cartes ratées restent sur le plateau, et le plateau est défaussé après un Drame ;
 - compteur de Drames : 2 par joueur ;
 - un plateau rempli parce qu'un Drame adverse a retiré le dernier emplacement libre se vide au début du tour, sans provoquer de Drame.
+
+## Mise en ligne
+
+Chaque push sur la branche par défaut lance les tests puis publie le site sur GitHub Pages (`.github/workflows/pages.yml`). À activer une seule fois : Settings > Pages > Source > GitHub Actions.
