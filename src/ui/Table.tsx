@@ -1,0 +1,218 @@
+import { DragDropProvider, PointerSensor } from '@dnd-kit/react';
+import { useEffect, useState } from 'react';
+import { chooseAction } from '../engine/bots';
+import { actor, apply, attackTarget, dominant, freeSlots, neighbour, nextHitPoints, removableSlots, step } from '../engine/game';
+import { playOut } from '../engine/simulate';
+import type { Action, GameState } from '../engine/types';
+import { Board } from './Board';
+import { CardFace, HandCard } from './CardView';
+import { CONTROLLER_LABEL } from './labels';
+import { MarkerSetup } from './MarkerSetup';
+
+const SPEEDS = [
+  { label: 'Lent', delay: 1400 },
+  { label: 'Normal', delay: 700 },
+  { label: 'Rapide', delay: 180 },
+  { label: 'Très rapide', delay: 25 },
+];
+
+const waitsForHuman = (state: GameState): boolean => {
+  const id = actor(state);
+  return id !== null && state.players[id].controller === 'humain';
+};
+
+function advance(state: GameState, scope: 'action' | 'tour' | 'partie'): GameState {
+  if (state.phase === 'fin') return state;
+  const next = structuredClone(state);
+  if (scope === 'partie') return playOut(next);
+  do {
+    if (waitsForHuman(next)) break;
+    apply(next, chooseAction(next));
+  } while (scope === 'tour' && next.phase !== 'fin' && next.turn === state.turn);
+  return next;
+}
+
+function statusText(state: GameState, human: boolean): string {
+  if (state.phase === 'fin') return state.log.at(-1)!.text;
+  const name = state.players[actor(state)!].name;
+  if (state.phase === 'preparation') return human ? 'Place tes marqueurs.' : `${name} place ses marqueurs.`;
+  if (state.phase === 'drame') {
+    return human ? 'Drame ! Choisis un de tes emplacements à perdre.' : `Drame ! ${name} doit perdre un emplacement.`;
+  }
+  if (!human) return `C'est à ${name}.`;
+  if (state.step === 'choix') return 'Réussite ! Tu peux poser une autre carte ou terminer ton tour.';
+  return state.cardsThisTurn === 0 ? 'À toi : pose une carte sur ton plateau.' : 'Raté : tu dois poser une autre carte.';
+}
+
+interface TableProps {
+  game: GameState;
+  onChange: React.Dispatch<React.SetStateAction<GameState>>;
+  onNewGame(): void;
+}
+
+export function Table({ game, onChange, onNewGame }: TableProps) {
+  const humanSeat = game.players.findIndex((p) => p.controller === 'humain');
+  const human = humanSeat >= 0 ? game.players[humanSeat] : null;
+  const [playing, setPlaying] = useState(human !== null);
+  const [speed, setSpeed] = useState(1);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [attack, setAttack] = useState(false);
+
+  const over = game.phase === 'fin';
+  const humanActs = waitsForHuman(game);
+  const target = humanActs ? attackTarget(game) : null;
+  const top = dominant(game);
+
+  useEffect(() => {
+    if (!playing || over || humanActs) return;
+    const timer = setTimeout(() => onChange((g) => advance(g, 'action')), SPEEDS[speed].delay);
+    return () => clearTimeout(timer);
+  }, [game, playing, speed, over, humanActs, onChange]);
+
+  const act = (action: Action) => {
+    onChange((g) => step(g, action));
+    setSelected(null);
+    setAttack(false);
+  };
+  const canPlay = humanActs && game.phase === 'jeu';
+  const playOn = (cardId: string, slot: number) => act({ type: 'poser', cardId, slot, attack: attack && target !== null });
+
+  const activeSlotsOf = (id: number): number[] => {
+    if (!humanActs || id !== humanSeat) return [];
+    return game.phase === 'drame' ? removableSlots(game.players[id]) : freeSlots(game.players[id]);
+  };
+
+  return (
+    <>
+      <div className="controls">
+        <button type="button" className="primary" disabled={over} onClick={() => setPlaying(!playing)}>
+          {playing ? 'Pause' : 'Lecture'}
+        </button>
+        <button type="button" disabled={over || humanActs} onClick={() => onChange((g) => advance(g, 'action'))}>
+          Action suivante
+        </button>
+        <button type="button" disabled={over || humanActs} onClick={() => onChange((g) => advance(g, 'tour'))}>
+          Tour suivant
+        </button>
+        <button type="button" disabled={over} onClick={() => onChange((g) => advance(g, 'partie'))}>
+          Finir la partie
+        </button>
+        <label>
+          Vitesse
+          <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
+            {SPEEDS.map((s, i) => (
+              <option key={s.label} value={i}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="button" onClick={onNewGame}>
+          Nouvelle partie
+        </button>
+      </div>
+
+      <div className="status" role="status">
+        <strong>{statusText(game, humanActs)}</strong>
+        <span>
+          Tour {game.turn} · {game.apocalypse ? 'Apocalypse' : `Drames avant l'Apocalypse : ${game.drameCounter}`}
+        </span>
+      </div>
+
+      {humanActs && game.phase === 'preparation' ? (
+        <MarkerSetup
+          target={game.players[neighbour(game, humanSeat)].name}
+          onDone={(markers) => act({ type: 'placer', markers })}
+        />
+      ) : (
+        <DragDropProvider
+          sensors={[PointerSensor]}
+          onDragEnd={({ canceled, operation }) => {
+            if (canceled || !operation.source || !operation.target) return;
+            playOn(String(operation.source.id), Number(String(operation.target.id).slice('slot-'.length)));
+          }}
+        >
+          <div className={`boards players-${game.players.length}`}>
+            {game.players.map((player) => (
+              <div key={player.id} className="seat">
+                <Board
+                  player={player}
+                  hideMarkers={player.id === humanSeat && !over}
+                  isTurn={actor(game) === player.id}
+                  isDominant={top?.id === player.id}
+                  isWinner={game.winners.includes(player.id)}
+                  subtitle={player.id === humanSeat ? (over ? 'Marqueurs révélés' : 'Marqueurs cachés') : CONTROLLER_LABEL[player.controller]}
+                  activeSlots={activeSlotsOf(player.id)}
+                  droppable={canPlay}
+                  actionLabel={game.phase === 'drame' ? "Perdre l'emplacement" : "Poser sur l'emplacement"}
+                  onSlot={(slot) => {
+                    if (game.phase === 'drame') act({ type: 'retirer', slot });
+                    else if (selected) playOn(selected, slot);
+                  }}
+                />
+                {!human && (
+                  <div className="mini-hand" aria-label={`Main de ${player.name}`}>
+                    {player.hand.map((card) => (
+                      <CardFace key={card.id} card={card} />
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {human && !over && (
+            <section className="hand" aria-label="Ta main">
+              <div className="hand-cards">
+                {human.hand.map((card) => (
+                  <HandCard
+                    key={card.id}
+                    card={card}
+                    disabled={!canPlay}
+                    selected={selected === card.id}
+                    onSelect={() => setSelected(selected === card.id ? null : card.id)}
+                  />
+                ))}
+              </div>
+              {canPlay && game.step === 'choix' && (
+                <div className="choice">
+                  {target && (
+                    <div className="segmented" role="group" aria-label="But de la prochaine carte">
+                      <button type="button" aria-pressed={!attack} onClick={() => setAttack(false)}>
+                        Marquer +{nextHitPoints(game)}
+                      </button>
+                      <button type="button" aria-pressed={attack} onClick={() => setAttack(true)}>
+                        Attaquer {target.name}
+                      </button>
+                    </div>
+                  )}
+                  <button type="button" className="primary" onClick={() => act({ type: 'passer' })}>
+                    Terminer mon tour
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+        </DragDropProvider>
+      )}
+
+      <section className="log">
+        <h2>Journal</h2>
+        <ol>
+          {game.log
+            .slice(-80)
+            .reverse()
+            .map((entry) => (
+              <li key={entry.id} className={entry.kind}>
+                <span>{entry.turn}</span>
+                <p>
+                  {entry.player !== null && <b>{game.players[entry.player].name} </b>}
+                  {entry.text}
+                </p>
+              </li>
+            ))}
+        </ol>
+      </section>
+    </>
+  );
+}
