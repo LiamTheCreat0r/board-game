@@ -6,6 +6,7 @@ import { playOut } from '../engine/simulate';
 import type { Action, GameState } from '../engine/types';
 import { Board } from './Board';
 import { CardFace, HandCard } from './CardView';
+import { Confetti } from './Confetti';
 import { CONTROLLER_LABEL } from './labels';
 import { MarkerSetup } from './MarkerSetup';
 
@@ -82,8 +83,11 @@ export function Table({ game, onChange, onNewGame }: TableProps) {
     return game.phase === 'drame' ? removableSlots(game.players[id]) : freeSlots(game.players[id]);
   };
 
+  const inSetup = humanActs && game.phase === 'preparation';
+  const drameTotal = game.config.dramesPerPlayer * game.players.length;
+
   return (
-    <>
+    <div className="game">
       <div className="controls">
         <button type="button" className="primary" disabled={over} onClick={() => setPlaying(!playing)}>
           {playing ? 'Pause' : 'Lecture'}
@@ -97,29 +101,33 @@ export function Table({ game, onChange, onNewGame }: TableProps) {
         <button type="button" disabled={over} onClick={() => onChange((g) => advance(g, 'partie'))}>
           Finir la partie
         </button>
-        <label>
-          Vitesse
-          <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
-            {SPEEDS.map((s, i) => (
-              <option key={s.label} value={i}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <select aria-label="Vitesse" value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
+          {SPEEDS.map((s, i) => (
+            <option key={s.label} value={i}>
+              {s.label}
+            </option>
+          ))}
+        </select>
         <button type="button" onClick={onNewGame}>
           Nouvelle partie
         </button>
       </div>
 
-      <div className="status" role="status">
+      <div className={`status${game.phase === 'drame' ? ' alert' : ''}${over ? ' over' : ''}`} role="status">
         <strong>{statusText(game, humanActs)}</strong>
-        <span>
-          Tour {game.turn} · {game.apocalypse ? 'Apocalypse' : `Drames avant l'Apocalypse : ${game.drameCounter}`}
+        <span className="countdown">
+          {game.apocalypse ? 'Apocalypse !' : `Apocalypse dans ${game.drameCounter} Drame${game.drameCounter > 1 ? 's' : ''}`}
+          {drameTotal <= 12 && (
+            <span className="fuse" aria-hidden="true">
+              {Array.from({ length: drameTotal }, (_, i) => (
+                <i key={i} className={i < game.drameCounter ? '' : 'spent'} />
+              ))}
+            </span>
+          )}
         </span>
       </div>
 
-      {humanActs && game.phase === 'preparation' ? (
+      {inSetup ? (
         <MarkerSetup
           target={game.players[neighbour(game, humanSeat)].name}
           onDone={(markers) => act({ type: 'placer', markers })}
@@ -132,16 +140,16 @@ export function Table({ game, onChange, onNewGame }: TableProps) {
             playOn(String(operation.source.id), Number(String(operation.target.id).slice('slot-'.length)));
           }}
         >
-          <div className={`boards players-${game.players.length}`}>
+          <div className={`boards ${human ? 'with-me' : 'watching'} players-${game.players.length}`}>
             {game.players.map((player) => (
-              <div key={player.id} className="seat">
+              <div key={player.id} className={player.id === humanSeat ? 'seat me' : `seat p${player.id}`}>
                 <Board
                   player={player}
                   hideMarkers={player.id === humanSeat && !over}
                   isTurn={actor(game) === player.id}
                   isDominant={top?.id === player.id}
                   isWinner={game.winners.includes(player.id)}
-                  subtitle={player.id === humanSeat ? (over ? 'Marqueurs révélés' : 'Marqueurs cachés') : CONTROLLER_LABEL[player.controller]}
+                  subtitle={player.id === humanSeat ? (over ? 'Marqueurs révélés' : 'Devine tes marqueurs') : CONTROLLER_LABEL[player.controller]}
                   activeSlots={activeSlotsOf(player.id)}
                   droppable={canPlay}
                   actionLabel={game.phase === 'drame' ? "Perdre l'emplacement" : "Poser sur l'emplacement"}
@@ -162,18 +170,7 @@ export function Table({ game, onChange, onNewGame }: TableProps) {
           </div>
 
           {human && !over && (
-            <section className="hand" aria-label="Ta main">
-              <div className="hand-cards">
-                {human.hand.map((card) => (
-                  <HandCard
-                    key={card.id}
-                    card={card}
-                    disabled={!canPlay}
-                    selected={selected === card.id}
-                    onSelect={() => setSelected(selected === card.id ? null : card.id)}
-                  />
-                ))}
-              </div>
+            <section className={`hand${canPlay ? ' ready' : ''}`} aria-label="Ta main">
               {canPlay && game.step === 'choix' && (
                 <div className="choice">
                   {target && (
@@ -191,28 +188,43 @@ export function Table({ game, onChange, onNewGame }: TableProps) {
                   </button>
                 </div>
               )}
+              <div className="hand-cards">
+                {human.hand.map((card, i) => (
+                  <HandCard
+                    key={card.id}
+                    card={card}
+                    offset={i - (human.hand.length - 1) / 2}
+                    disabled={!canPlay}
+                    selected={selected === card.id}
+                    onSelect={() => setSelected(selected === card.id ? null : card.id)}
+                  />
+                ))}
+              </div>
             </section>
           )}
         </DragDropProvider>
       )}
+      {over && <Confetti />}
 
-      <section className="log">
-        <h2>Journal</h2>
-        <ol>
-          {game.log
-            .slice(-80)
-            .reverse()
-            .map((entry) => (
-              <li key={entry.id} className={entry.kind}>
-                <span>{entry.turn}</span>
-                <p>
-                  {entry.player !== null && <b>{game.players[entry.player].name} </b>}
-                  {entry.text}
-                </p>
-              </li>
-            ))}
-        </ol>
-      </section>
-    </>
+      {game.log.length > 0 && (
+        <details className="log">
+          <summary>Journal de la partie</summary>
+          <ol>
+            {game.log
+              .slice(-80)
+              .reverse()
+              .map((entry) => (
+                <li key={entry.id} className={entry.kind}>
+                  <span>{entry.turn}</span>
+                  <p>
+                    {entry.player !== null && <b>{game.players[entry.player].name} </b>}
+                    {entry.text}
+                  </p>
+                </li>
+              ))}
+          </ol>
+        </details>
+      )}
+    </div>
   );
 }

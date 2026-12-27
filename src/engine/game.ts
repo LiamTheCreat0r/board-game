@@ -13,6 +13,7 @@ import {
 } from './types';
 
 const MARKERS_PER_COLOR = 3;
+const BOT_NAMES = ['Turbo', 'Boulon', 'Pixel', 'Zinzin'];
 
 export const markerSet = (): Color[] =>
   COLORS.flatMap((color) => Array<Color>(MARKERS_PER_COLOR).fill(color));
@@ -52,7 +53,7 @@ export function createGame(config: Config, seed: number): GameState {
     );
     return {
       id,
-      name: controller === 'humain' ? 'Toi' : `Bot ${id + 1}`,
+      name: controller === 'humain' ? 'Toi' : BOT_NAMES[id],
       controller,
       score: 0,
       hand: deck.splice(0, config.handSize),
@@ -295,8 +296,9 @@ function finish(state: GameState, reason: EndReason): void {
   state.endReason = reason;
   state.winners = leaders(state).map((p) => p.id);
   const names = state.winners.map((id) => state.players[id].name).join(' et ');
-  const verb = state.winners.length > 1 ? 'terminent à égalité' : 'remporte la partie';
-  log(state, 'fin', null, `${names} ${verb}.`);
+  if (state.winners.length > 1) log(state, 'fin', null, `${names} terminent à égalité.`);
+  else if (state.players[state.winners[0]].controller === 'humain') log(state, 'fin', null, 'Tu remportes la partie !');
+  else log(state, 'fin', null, `${names} remporte la partie !`);
 }
 
 function clearBoard(player: Player): void {

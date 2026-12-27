@@ -1,8 +1,9 @@
 import { DragDropProvider, PointerSensor, useDraggable, useDroppable } from '@dnd-kit/react';
 import { useState } from 'react';
 import { markerSet } from '../engine/game';
+import { shuffle } from '../engine/rng';
 import { COLORS, type Color } from '../engine/types';
-import { Shape } from './Pawn';
+import { Shape } from './Shape';
 
 type Layout = (Color | null)[];
 
@@ -10,7 +11,7 @@ function DraggableMarker({ id, color, selected, onClick }: { id: string; color: 
   const { ref } = useDraggable({ id });
   return (
     <button ref={ref} type="button" className="marker" aria-pressed={selected} aria-label={`Marqueur ${color}`} onClick={onClick}>
-      <Shape color={color} size={30} />
+      <Shape color={color} mood="normal" />
     </button>
   );
 }
@@ -81,7 +82,7 @@ export function MarkerSetup({ target, onDone }: { target: string; onDone(markers
             ))}
           </div>
           <div className="row">
-            <button type="button" onClick={() => setLayout(markerSet().sort(() => Math.random() - 0.5))}>
+            <button type="button" onClick={() => setLayout(shuffle({ rng: Math.floor(Math.random() * 2 ** 31) }, markerSet()))}>
               Au hasard
             </button>
             <button type="button" onClick={() => setLayout(Array(9).fill(null))}>

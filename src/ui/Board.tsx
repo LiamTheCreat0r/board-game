@@ -1,8 +1,9 @@
-import { useId } from 'react';
 import { useDroppable } from '@dnd-kit/react';
+import { useId } from 'react';
 import type { Player, Slot } from '../engine/types';
+import { Avatar } from './Avatar';
 import { CardFace } from './CardView';
-import { Pawn, Shape } from './Pawn';
+import { Shape } from './Shape';
 
 interface SlotViewProps {
   slot: Slot;
@@ -17,27 +18,23 @@ interface SlotViewProps {
 function SlotView({ slot, index, dropId, hideMarker, onClick, actionLabel }: SlotViewProps) {
   const fallbackId = useId();
   const { ref, isDropTarget } = useDroppable({ id: dropId ?? fallbackId, disabled: !dropId });
-  if (slot.removed) return <div className="slot removed">Perdu</div>;
+  if (slot.removed) return <div className="slot removed" role="img" aria-label="Emplacement perdu" />;
+  const marker = hideMarker ? slot.known : slot.marker;
   const content = (
     <>
-      <span className="place">
-        {slot.card ? (
-          <CardFace card={slot.card} />
-        ) : (
-          <>
-            <span className="number">{index + 1}</span>
-            {!slot.known && slot.excluded.length > 0 && (
-              <span className="excluded" title="Couleurs déjà essayées ici sans succès">
-                {slot.excluded.map((c) => (
-                  <Shape key={c} color={c} size={14} />
-                ))}
-              </span>
-            )}
-          </>
-        )}
-        {slot.card && <span className={`result ${slot.success ? 'hit' : 'miss'}`}>{slot.success ? '✓' : '✕'}</span>}
-      </span>
-      <Pawn color={hideMarker ? slot.known : slot.marker} />
+      {slot.card ? (
+        <CardFace card={slot.card} mood={slot.success ? 'content' : 'ko'} />
+      ) : (
+        !slot.known &&
+        slot.excluded.length > 0 && (
+          <span className="excluded" title="Couleurs déjà essayées ici sans succès">
+            {slot.excluded.map((color) => (
+              <Shape key={color} color={color} />
+            ))}
+          </span>
+        )
+      )}
+      <span className="pawn">{marker ? <Shape color={marker} /> : '?'}</span>
     </>
   );
   const className = `slot${isDropTarget ? ' target' : ''}${onClick ? ' active' : ''}`;
@@ -69,16 +66,20 @@ interface BoardProps {
 export function Board(props: BoardProps) {
   const { player, activeSlots, droppable, onSlot } = props;
   const state = props.isWinner ? ' winner' : player.eliminated ? ' out' : props.isTurn ? ' turn' : '';
+  const badge = props.isWinner ? 'Gagnant' : player.eliminated ? 'Éradiqué' : props.isDominant ? 'Dominant' : null;
   return (
     <section className={`board${state}`} aria-label={`Plateau de ${player.name}`}>
       <header>
-        <div>
+        <Avatar seat={player.id} controller={player.controller} />
+        <div className="who">
           <h2>{player.name}</h2>
           <p>{props.subtitle}</p>
         </div>
-        <div className="score">
-          <strong>{player.score}</strong> {Math.abs(player.score) > 1 ? 'points' : 'point'}
-        </div>
+        {/* La clé relance l'animation à chaque changement de score. */}
+        <strong key={player.score} className="score" aria-label={`Score ${player.score}`}>
+          {player.score}
+        </strong>
+        {badge && <b className="badge">{badge}</b>}
       </header>
       <div className="slots">
         {player.board.map((slot, i) => {
@@ -100,7 +101,6 @@ export function Board(props: BoardProps) {
         <span>Main {player.hand.length}</span>
         <span>Pioche {player.deck.length}</span>
         <span>Défausse {player.discard.length}</span>
-        {props.isWinner ? <b>Gagnant</b> : player.eliminated ? <b>Éradiqué</b> : props.isDominant && <b>Dominant</b>}
       </footer>
     </section>
   );
