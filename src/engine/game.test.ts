@@ -1,14 +1,26 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { activeSlots, dominant } from './board';
 import { chooseAction, slotOdds } from './bots';
-import { activeSlots, apply, createGame, dominant, step } from './game';
-import { EFFECTS } from './effects';
+import { buildDeck } from './cards';
+import { actor, apply, createGame, step } from './game';
 import { emptySummary, playOut, simulateInto } from './simulate';
-import { DEFAULT_CONFIG, type Card, type Color, type Config, type GameState } from './types';
+import {
+  COLORS,
+  DEFAULT_CONFIG,
+  type Card,
+  type CardColor,
+  type CardKind,
+  type CardValue,
+  type Color,
+  type Config,
+  type GameState,
+} from './types';
 
 const LAYOUT: Color[] = ['rouge', 'rouge', 'rouge', 'vert', 'vert', 'vert', 'bleu', 'bleu', 'bleu'];
 const config = (over: Partial<Config> = {}): Config => ({
   ...DEFAULT_CONFIG,
   controllers: ['equilibre', 'equilibre', 'equilibre'],
+  effects: false,
   ...over,
 });
 
@@ -21,7 +33,7 @@ function started(over: Partial<Config> = {}): GameState {
 /** Pose une carte de la couleur voulue, ajoutée à la main pour le test. */
 let serial = 0;
 function play(state: GameState, color: Color, slot: number, attack = false): void {
-  const card: Card = { id: `test-${serial++}`, color, effect: 'a-definir' };
+  const card: Card = { id: `test-${serial++}`, color, kind: 'piocher', value: 1 };
   state.players[state.current].hand.push(card);
   apply(state, { type: 'poser', cardId: card.id, slot, attack });
 }
@@ -29,7 +41,7 @@ function play(state: GameState, color: Color, slot: number, attack = false): voi
 /** Remplit le plateau du joueur, sauf les emplacements donnés. */
 function fill(state: GameState, player: number, except: number[]): void {
   state.players[player].board.forEach((slot, i) => {
-    if (!except.includes(i)) slot.card = { id: `fill-${player}-${i}`, color: 'rouge', effect: 'a-definir' };
+    if (!except.includes(i)) slot.card = { id: `fill-${player}-${i}`, color: 'rouge', kind: 'piocher', value: 1 };
   });
 }
 
@@ -38,7 +50,7 @@ describe('mise en place', () => {
     const state = started();
     for (const p of state.players) {
       expect(p.hand).toHaveLength(5);
-      expect(p.deck).toHaveLength(25);
+      expect(p.deck).toHaveLength(37);
       expect(p.board.map((s) => s.marker)).toEqual(LAYOUT);
     }
   });
@@ -109,16 +121,6 @@ describe('tour de jeu', () => {
     off.players[2].score = 5;
     play(off, 'rouge', 0);
     expect(() => play(off, 'rouge', 1, true)).toThrow();
-  });
-
-  it("l'effet de la carte se déclenche seulement si la couleur correspond", () => {
-    const effect = vi.spyOn(EFFECTS['a-definir'], 'apply');
-    const state = started();
-    play(state, 'bleu', 0);
-    expect(effect).not.toHaveBeenCalled();
-    play(state, 'rouge', 1);
-    expect(effect).toHaveBeenCalledWith(state, 0, 1);
-    effect.mockRestore();
   });
 
   it('step ne modifie pas l’état de départ', () => {
@@ -201,7 +203,7 @@ describe('fin de partie', () => {
 
 describe('bots', () => {
   it('déduit les couleurs restantes', () => {
-    const board = LAYOUT.map((c, i) => ({ excluded: [], known: i < 6 ? c : null }));
+    const board = LAYOUT.map((c, i) => ({ excluded: [], foreign: false, known: i < 6 ? c : null }));
     expect(slotOdds(board)[8]).toEqual({ rouge: 0, vert: 0, bleu: 1 });
   });
 
@@ -214,14 +216,17 @@ describe('bots', () => {
 
   it('termine toutes les parties sans perdre de carte ni passer sous 0 point', () => {
     for (const count of [2, 3, 4]) {
-      for (const strikesPerTurn of [0, 1, 2]) {
-        for (let seed = 0; seed < 25; seed++) {
+      for (const effects of [true, false]) {
+        for (let seed = 0; seed < 40; seed++) {
           const kinds = ['equilibre', 'hasard', 'agressif', 'prudent'] as const;
-          const state = playOut(createGame(config({ controllers: kinds.slice(0, count), strikesPerTurn }), seed));
+          const state = playOut(createGame(config({ controllers: kinds.slice(0, count), effects }), seed));
           expect(state.winners.length).toBeGreaterThan(0);
+          const ids = state.players.flatMap((p) =>
+            [...p.deck, ...p.hand, ...p.discard, ...p.destroyed, ...p.board.flatMap((s) => s.card ?? [])].map((c) => c.id),
+          );
+          expect(ids).toHaveLength(42 * count);
+          expect(new Set(ids).size).toBe(42 * count);
           for (const p of state.players) {
-            const onBoard = p.board.filter((s) => s.card).length;
-            expect(p.deck.length + p.hand.length + p.discard.length + onBoard).toBe(30);
             expect(p.score).toBeGreaterThanOrEqual(0);
             expect(activeSlots(p).length).toBeGreaterThanOrEqual(3);
           }
@@ -236,5 +241,185 @@ describe('bots', () => {
     const summary = emptySummary(duel);
     for (let seed = 0; seed < 100; seed++) simulateInto(summary, duel, seed);
     expect(summary.seats[0].wins).toBeGreaterThan(80);
+  });
+});
+
+describe('paquet', () => {
+  it('contient 13 cartes par couleur et 3 jokers', () => {
+    const deck = buildDeck(0);
+    const count = (color: CardColor) => deck.filter((c) => c.color === color).length;
+    expect(deck).toHaveLength(42);
+    expect([...COLORS.map(count), count('joker')]).toEqual([13, 13, 13, 3]);
+  });
+
+  it('Détruire : valeur 3 bleue, aucune bleue dans les valeurs 2', () => {
+    const family = buildDeck(0).filter((c) => c.kind === 'detruire');
+    const colors = (value: CardValue) => family.filter((c) => c.value === value).map((c) => c.color);
+    expect(colors(1)).toEqual(['rouge', 'vert', 'bleu']);
+    expect(colors(2)).toEqual(['rouge', 'vert']);
+    expect(colors(3)).toEqual(['bleu']);
+  });
+});
+
+describe('effets', () => {
+  /** Le joueur 0 réussit la carte voulue sur l'emplacement 0 (rouge). */
+  function trigger(state: GameState, kind: CardKind, value: CardValue = null, color: CardColor = 'rouge'): void {
+    const card: Card = { id: `test-${serial++}`, kind, value, color };
+    state.players[0].hand.push(card);
+    apply(state, { type: 'poser', cardId: card.id, slot: 0 });
+  }
+  const aim = (state: GameState, player: number, slot?: number) =>
+    apply(state, { type: 'cibler', target: { player, slot } });
+  const aimCard = (state: GameState, player: number, card: Card) =>
+    apply(state, { type: 'cibler', target: { player, cardId: card.id } });
+  const withEffects = (over: Partial<Config> = {}) => started({ effects: true, ...over });
+
+  it('Détruire envoie le dessus de la pioche adverse dans sa pile détruite', () => {
+    const state = withEffects();
+    trigger(state, 'detruire', 2);
+    expect(state.phase).toBe('effet');
+    expect(() => aim(state, 0)).toThrow();
+    aim(state, 1);
+    expect([state.players[1].deck.length, state.players[1].destroyed.length]).toEqual([35, 2]);
+    expect([state.phase, state.step, state.current]).toEqual(['jeu', 'choix', 0]);
+  });
+
+  it("Infliger : l'adversaire choisit ses cartes et ne peut pas refuser", () => {
+    const state = withEffects();
+    trigger(state, 'infliger', 2);
+    aim(state, 2);
+    expect(actor(state)).toBe(2);
+    expect(() => apply(state, { type: 'passer' })).toThrow();
+    const [first, , third] = state.players[2].hand;
+    aimCard(state, 2, third);
+    aimCard(state, 2, first);
+    expect(state.players[2].discard).toEqual([third, first]);
+    expect([state.phase, actor(state)]).toEqual(['jeu', 0]);
+  });
+
+  it('un effet sans cible possible est ignoré, et on peut renoncer à un effet', () => {
+    const state = withEffects();
+    trigger(state, 'recuperer', 1);
+    expect(state.phase).toBe('jeu');
+    const other = withEffects();
+    trigger(other, 'infliger', 3);
+    apply(other, { type: 'passer' });
+    expect([other.phase, other.current]).toEqual(['jeu', 0]);
+  });
+
+  it('un échec ne déclenche rien', () => {
+    const state = withEffects();
+    trigger(state, 'piocher', 3, 'bleu');
+    expect(state.players[0].hand).toHaveLength(5);
+  });
+
+  it('Récupérer et Réparer reprennent en main les cartes choisies', () => {
+    for (const [kind, pile] of [['recuperer', 'discard'], ['reparer', 'destroyed']] as const) {
+      const state = withEffects();
+      const player = state.players[0];
+      player[pile] = player.deck.splice(0, 4);
+      const [, second, , fourth] = player[pile];
+      trigger(state, kind, 2);
+      aimCard(state, 0, fourth);
+      aimCard(state, 0, second);
+      expect(player.hand.slice(-2)).toEqual([fourth, second]);
+      expect(player[pile]).toHaveLength(2);
+      expect(state.phase).toBe('jeu');
+    }
+  });
+
+  it("Piocher prend le dessus de la pioche d'un adversaire", () => {
+    const state = withEffects();
+    const top = state.players[1].deck.slice(-3);
+    trigger(state, 'piocher', 3);
+    aim(state, 1);
+    expect(state.players[0].hand.slice(-3)).toEqual(top);
+    expect(state.players[1].deck).toHaveLength(34);
+  });
+
+  it('Révéler montre la couleur', () => {
+    const state = withEffects();
+    trigger(state, 'reveler', 1);
+    aim(state, 0, 4);
+    expect(state.players[0].board[4].known).toBe('vert');
+  });
+
+  it('Échanger croise deux marqueurs, que chacun connaît alors', () => {
+    const state = withEffects();
+    trigger(state, 'echanger');
+    aim(state, 0, 1);
+    expect(() => aim(state, 0, 2)).toThrow();
+    aim(state, 1, 8);
+    expect(state.players[0].board[1]).toMatchObject({ marker: 'bleu', known: 'bleu' });
+    expect(state.players[1].board[8]).toMatchObject({ marker: 'rouge', known: 'rouge' });
+    const odds = slotOdds(state.players[0].board, state.players[0].departed);
+    expect(odds[1].bleu).toBe(1);
+    expect(odds.every((o) => Math.abs(o.rouge + o.vert + o.bleu - 1) < 1e-9)).toBe(true);
+    // Emplacement 0 trouvé et marqueur 1 parti : il reste 1 rouge pour 7 emplacements.
+    expect(odds[2].rouge).toBeCloseTo(1 / 7);
+  });
+
+  it('Annihiler respecte le minimum de 3 marqueurs', () => {
+    const state = withEffects();
+    for (let i = 0; i < 6; i++) state.players[1].board[i].removed = true;
+    trigger(state, 'annihiler');
+    expect(() => aim(state, 1, 8)).toThrow();
+    aim(state, 2, 8);
+    expect(state.players[2].board[8].removed).toBe(true);
+  });
+
+  it('Inverser une défausse vide fait repiocher au tour suivant', () => {
+    const state = withEffects();
+    trigger(state, 'inverser');
+    aim(state, 1);
+    expect(state.players[1].hand).toHaveLength(0);
+    apply(state, { type: 'passer' });
+    expect(state.current).toBe(1);
+    expect(state.players[1].hand).toHaveLength(5);
+  });
+
+  it('les jokers réussissent partout, sans révéler le marqueur', () => {
+    const state = withEffects();
+    trigger(state, 'joker-rejouer', null, 'joker');
+    expect(state.players[0].score).toBe(1);
+    expect(state.players[0].board[0].known).toBeNull();
+    apply(state, { type: 'passer' });
+    expect([state.current, state.turn, state.cardsThisTurn]).toEqual([0, 2, 0]);
+    play(state, 'rouge', 1);
+    apply(state, { type: 'passer' }); // renonce à l'effet de Piocher
+    apply(state, { type: 'passer' });
+    expect(state.current).toBe(1);
+  });
+
+  it('le joker tricolore ouvre deux tuiles voisines à toutes les couleurs', () => {
+    const state = withEffects();
+    trigger(state, 'joker-tricolore', null, 'joker');
+    aim(state, 0, 4);
+    expect(() => aim(state, 0, 8)).toThrow();
+    aim(state, 0, 5);
+    play(state, 'rouge', 4);
+    expect(state.players[0].score).toBe(3);
+  });
+
+  it("une carte à usage unique est détruite après son effet, pas après un échec", () => {
+    const state = withEffects();
+    trigger(state, 'echanger');
+    apply(state, { type: 'passer' });
+    const player = state.players[0];
+    fill(state, 0, [0, 8]);
+    player.board[1].card = { id: 'rate', kind: 'annihiler', color: 'vert', value: null };
+    state.current = 0;
+    play(state, 'rouge', 8);
+    expect(player.destroyed.map((c) => c.kind)).toEqual(['echanger']);
+    expect(player.discard.map((c) => c.id)).toContain('rate');
+  });
+
+  it("l'effet de la carte qui remplit le plateau se résout avant le Drame", () => {
+    const state = withEffects();
+    fill(state, 0, [0]);
+    trigger(state, 'detruire', 1);
+    expect(state.phase).toBe('effet');
+    aim(state, 1);
+    expect(state.phase).toBe('drame');
   });
 });

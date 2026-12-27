@@ -81,7 +81,13 @@ export function Settings({ config, onChange }: { config: Config; onChange(config
           max={2}
           onChange={(strikesPerTurn) => set({ strikesPerTurn })}
         />
-        <NumberField label="Cartes par couleur" value={config.cardsPerColor} min={3} max={30} onChange={(cardsPerColor) => set({ cardsPerColor })} />
+        <label>
+          Effets des cartes
+          <select value={config.effects ? 'oui' : 'non'} onChange={(e) => set({ effects: e.target.value === 'oui' })}>
+            <option value="oui">Actifs</option>
+            <option value="non">Ignorés</option>
+          </select>
+        </label>
         <NumberField label="Cartes en main" value={config.handSize} min={3} max={9} onChange={(handSize) => set({ handSize })} />
         <NumberField label="Drames par joueur avant l'Apocalypse" value={config.dramesPerPlayer} min={1} max={9} onChange={(dramesPerPlayer) => set({ dramesPerPlayer })} />
         <label>

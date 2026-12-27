@@ -1,9 +1,12 @@
 import { DragDropProvider, PointerSensor } from '@dnd-kit/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { chooseAction } from '../engine/bots';
-import { actor, apply, attackTarget, dominant, freeSlots, neighbour, nextHitPoints, removableSlots, step } from '../engine/game';
+import { dominant, freeSlots, removableSlots } from '../engine/board';
+import { CARD_INFO, cardText } from '../engine/cards';
+import { effectTargets } from '../engine/effects';
+import { actor, apply, attackTarget, canDecline, neighbour, nextHitPoints, step } from '../engine/game';
 import { playOut } from '../engine/simulate';
-import type { Action, GameState } from '../engine/types';
+import type { Action, Card, GameState, PendingEffect } from '../engine/types';
 import { Board } from './Board';
 import { CardFace, HandCard } from './CardView';
 import { Confetti } from './Confetti';
@@ -16,6 +19,12 @@ const SPEEDS = [
   { label: 'Rapide', delay: 180 },
   { label: 'Très rapide', delay: 25 },
 ];
+
+const SLOT_ACTION: Partial<Record<GameState['phase'], string>> = {
+  jeu: "Poser sur l'emplacement",
+  drame: "Perdre l'emplacement",
+  effet: "Choisir l'emplacement",
+};
 
 const waitsForHuman = (state: GameState): boolean => {
   const id = actor(state);
@@ -33,12 +42,40 @@ function advance(state: GameState, scope: 'action' | 'tour' | 'partie'): GameSta
   return next;
 }
 
+/** Ce que le joueur humain doit choisir pour l'effet en cours. */
+function effectPrompt(effect: PendingEffect): string {
+  const more = effect.left > 1 ? ` (encore ${effect.left})` : '';
+  switch (effect.kind) {
+    case 'detruire':
+      return `choisis à qui détruire ${effect.value} carte${effect.value > 1 ? 's' : ''} de pioche`;
+    case 'infliger':
+      return effect.chosen.length > 0 ? `choisis une carte à défausser${more}` : `choisis qui défausse ${effect.value}`;
+    case 'piocher':
+      return `choisis à qui prendre ${effect.value} carte${effect.value > 1 ? 's' : ''}`;
+    case 'recuperer':
+    case 'reparer':
+      return `choisis une carte à reprendre${more}`;
+    case 'reveler':
+      return `choisis un de tes marqueurs à regarder${more}`;
+    case 'inverser':
+      return 'choisis qui échange sa main et sa défausse';
+    case 'annihiler':
+      return 'choisis la tuile adverse à supprimer';
+    default:
+      return effect.chosen.length > 0 ? 'choisis la deuxième tuile' : 'choisis la première tuile';
+  }
+}
+
 function statusText(state: GameState, human: boolean): string {
   if (state.phase === 'fin') return state.log.at(-1)!.text;
   const name = state.players[actor(state)!].name;
   if (state.phase === 'preparation') return human ? 'Place tes marqueurs.' : `${name} place ses marqueurs.`;
   if (state.phase === 'drame') {
     return human ? 'Drame ! Choisis un de tes emplacements à perdre.' : `Drame ! ${name} doit perdre un emplacement.`;
+  }
+  if (state.effect) {
+    const { name: card } = CARD_INFO[state.effect.kind];
+    return human ? `${card} : ${effectPrompt(state.effect)}.` : `${name} choisit : ${card}.`;
   }
   if (!human) return `C'est à ${name}.`;
   if (state.step === 'choix') return 'Réussite ! Tu peux poser une autre carte ou terminer ton tour.';
@@ -78,9 +115,24 @@ export function Table({ game, onChange, onNewGame }: TableProps) {
   const canPlay = humanActs && game.phase === 'jeu';
   const playOn = (cardId: string, slot: number) => act({ type: 'poser', cardId, slot, attack: attack && target !== null });
 
+  const targets = humanActs ? effectTargets(game) : [];
+
   const activeSlotsOf = (id: number): number[] => {
+    if (game.phase === 'effet') return targets.flatMap((t) => (t.player === id && t.slot !== undefined ? [t.slot] : []));
     if (!humanActs || id !== humanSeat) return [];
     return game.phase === 'drame' ? removableSlots(game.players[id]) : freeSlots(game.players[id]);
+  };
+
+  // Cartes à choisir pour un effet : dans une pile, ou dans la main si on subit Infliger.
+  const pickable = new Set(targets.flatMap((t) => t.cardId ?? []));
+  const pile = human && [...human.discard, ...human.destroyed].filter((c) => pickable.has(c.id));
+  const showPile = pile !== null && pile.length > 0;
+  const shown: Card[] = showPile ? pile : (human?.hand ?? []);
+  const crowded = shown.length > 5;
+  const selectedCard = shown.find((c) => c.id === selected);
+  const clickCard = (card: Card) => {
+    if (pickable.has(card.id)) act({ type: 'cibler', target: { player: humanSeat, cardId: card.id } });
+    else setSelected(selected === card.id ? null : card.id);
   };
 
   const inSetup = humanActs && game.phase === 'preparation';
@@ -152,9 +204,15 @@ export function Table({ game, onChange, onNewGame }: TableProps) {
                   subtitle={player.id === humanSeat ? (over ? 'Marqueurs révélés' : 'Devine tes marqueurs') : CONTROLLER_LABEL[player.controller]}
                   activeSlots={activeSlotsOf(player.id)}
                   droppable={canPlay}
-                  actionLabel={game.phase === 'drame' ? "Perdre l'emplacement" : "Poser sur l'emplacement"}
+                  actionLabel={SLOT_ACTION[game.phase]}
+                  onChoose={
+                    targets.some((t) => t.player === player.id && t.slot === undefined && t.cardId === undefined)
+                      ? () => act({ type: 'cibler', target: { player: player.id } })
+                      : undefined
+                  }
                   onSlot={(slot) => {
-                    if (game.phase === 'drame') act({ type: 'retirer', slot });
+                    if (game.phase === 'effet') act({ type: 'cibler', target: { player: player.id, slot } });
+                    else if (game.phase === 'drame') act({ type: 'retirer', slot });
                     else if (selected) playOn(selected, slot);
                   }}
                 />
@@ -170,7 +228,7 @@ export function Table({ game, onChange, onNewGame }: TableProps) {
           </div>
 
           {human && !over && (
-            <section className={`hand${canPlay ? ' ready' : ''}`} aria-label="Ta main">
+            <section className={`hand${canPlay || pickable.size > 0 ? ' ready' : ''}${showPile || crowded ? ' wide' : ''}`} aria-label={showPile ? 'Cartes à reprendre' : 'Ta main'}>
               {canPlay && game.step === 'choix' && (
                 <div className="choice">
                   {target && (
@@ -188,15 +246,25 @@ export function Table({ game, onChange, onNewGame }: TableProps) {
                   </button>
                 </div>
               )}
-              <div className="hand-cards">
-                {human.hand.map((card, i) => (
+              {humanActs && canDecline(game) && (
+                <div className="choice">
+                  <button type="button" onClick={() => act({ type: 'passer' })}>
+                    Passer l'effet
+                  </button>
+                </div>
+              )}
+              {selectedCard && <p className="hint">{cardText(selectedCard)}</p>}
+              <div className={`hand-cards${showPile ? ' pile' : crowded ? ' many' : ''}`} style={{ '--n': shown.length } as CSSProperties}>
+                {shown.map((card, i) => (
                   <HandCard
                     key={card.id}
                     card={card}
-                    offset={i - (human.hand.length - 1) / 2}
-                    disabled={!canPlay}
+                    offset={i - (shown.length - 1) / 2}
+                    handSize={shown.length}
+                    disabled={!canPlay && !pickable.has(card.id)}
+                    draggable={canPlay}
                     selected={selected === card.id}
-                    onSelect={() => setSelected(selected === card.id ? null : card.id)}
+                    onSelect={() => clickCard(card)}
                   />
                 ))}
               </div>

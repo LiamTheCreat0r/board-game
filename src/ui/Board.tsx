@@ -19,13 +19,14 @@ function SlotView({ slot, index, dropId, hideMarker, onClick, actionLabel }: Slo
   const fallbackId = useId();
   const { ref, isDropTarget } = useDroppable({ id: dropId ?? fallbackId, disabled: !dropId });
   if (slot.removed) return <div className="slot removed" role="img" aria-label="Emplacement perdu" />;
-  const marker = hideMarker ? slot.known : slot.marker;
+  const marker = slot.tricolor ? 'joker' : hideMarker ? slot.known : slot.marker;
   const content = (
     <>
       {slot.card ? (
         <CardFace card={slot.card} mood={slot.success ? 'content' : 'ko'} />
       ) : (
         !slot.known &&
+        !slot.tricolor &&
         slot.excluded.length > 0 && (
           <span className="excluded" title="Couleurs déjà essayées ici sans succès">
             {slot.excluded.map((color) => (
@@ -61,6 +62,8 @@ interface BoardProps {
   droppable: boolean;
   actionLabel?: string;
   onSlot?: (slot: number) => void;
+  /** Présent quand le joueur lui-même peut être la cible d'un effet. */
+  onChoose?: () => void;
 }
 
 export function Board(props: BoardProps) {
@@ -97,10 +100,16 @@ export function Board(props: BoardProps) {
           );
         })}
       </div>
+      {props.onChoose && (
+        <button type="button" className="primary choose" onClick={props.onChoose}>
+          Choisir {player.name}
+        </button>
+      )}
       <footer>
-        <span>Main {player.hand.length}</span>
+        {player.controller !== 'humain' && <span>Main {player.hand.length}</span>}
         <span>Pioche {player.deck.length}</span>
         <span>Défausse {player.discard.length}</span>
+        <span>Détruites {player.destroyed.length}</span>
       </footer>
     </section>
   );

@@ -1,9 +1,17 @@
-import type { Color } from '../engine/types';
+import type { CardColor } from '../engine/types';
 
-const BODIES: Record<Color, React.ReactNode> = {
+const BODIES: Record<CardColor, React.ReactNode> = {
   rouge: <rect x="7" y="7" width="50" height="50" rx="9" />,
   bleu: <circle cx="32" cy="32" r="27" />,
   vert: <path d="M32 9 58 54H6Z" />,
+  // Trois secteurs, un par couleur.
+  joker: (
+    <>
+      <path fill="var(--rouge)" d="M32 32V5A27 27 0 0 1 55.4 45.5Z" />
+      <path fill="var(--vert)" d="M32 32 55.4 45.5A27 27 0 0 1 8.6 45.5Z" />
+      <path fill="var(--bleu)" d="M32 32 8.6 45.5A27 27 0 0 1 32 5Z" />
+    </>
+  ),
 };
 
 export type Mood = 'normal' | 'content' | 'ko';
@@ -28,7 +36,7 @@ function Face({ mood, y }: { mood: Mood; y: number }) {
 }
 
 /** Une forme par couleur, comme les pions du plateau : carré rouge, cercle bleu, triangle vert. */
-export function Shape({ color, mood }: { color: Color; mood?: Mood }) {
+export function Shape({ color, mood }: { color: CardColor; mood?: Mood }) {
   return (
     <svg className={`shape ${color}`} viewBox="0 0 64 64" role="img" aria-label={color}>
       {BODIES[color]}

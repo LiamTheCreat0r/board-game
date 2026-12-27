@@ -1,5 +1,3 @@
-import type { EffectId } from './effects';
-
 export const COLORS = ['rouge', 'vert', 'bleu'] as const;
 export type Color = (typeof COLORS)[number];
 
@@ -9,8 +7,8 @@ export type Controller = 'humain' | BotKind;
 /** Tout ce qui n'est pas fixé par les règles écrites est réglable ici. */
 export interface Config {
   controllers: Controller[];
-  /** Cartes de chaque couleur dans le paquet de chaque joueur. */
-  cardsPerColor: number;
+  /** Si faux, les cartes ne servent qu'à leur couleur : utile pour comparer. */
+  effects: boolean;
   handSize: number;
   maxCardsPerTurn: number;
   /** Points de la 1re, 2e, 3e réussite d'un même tour. */
@@ -26,7 +24,7 @@ export interface Config {
 
 export const DEFAULT_CONFIG: Config = {
   controllers: ['humain', 'equilibre', 'prudent'],
-  cardsPerColor: 10,
+  effects: true,
   handSize: 5,
   maxCardsPerTurn: 3,
   pointsPerHit: [1, 2, 2],
@@ -36,10 +34,45 @@ export const DEFAULT_CONFIG: Config = {
   apocalypse: 'derniere-manche',
 };
 
+export type CardColor = Color | 'joker';
+export type CardValue = 1 | 2 | 3 | 'aleatoire' | null;
+export type CardKind =
+  | 'detruire'
+  | 'infliger'
+  | 'recuperer'
+  | 'reveler'
+  | 'piocher'
+  | 'reparer'
+  | 'echanger'
+  | 'annihiler'
+  | 'inverser'
+  | 'joker-echange'
+  | 'joker-rejouer'
+  | 'joker-tricolore';
+
 export interface Card {
   id: string;
-  color: Color;
-  effect: EffectId;
+  kind: CardKind;
+  color: CardColor;
+  value: CardValue;
+}
+
+/** Cible d'un effet : un joueur, un de ses emplacements ou une de ses cartes. */
+export interface Target {
+  player: number;
+  slot?: number;
+  cardId?: string;
+}
+
+/** Effet en attente des choix du joueur. */
+export interface PendingEffect {
+  kind: CardKind;
+  player: number;
+  /** Qui choisit la prochaine cible : l'adversaire choisit ce qu'il défausse. */
+  chooser: number;
+  value: number;
+  left: number;
+  chosen: Target[];
 }
 
 export interface Slot {
@@ -52,6 +85,10 @@ export interface Slot {
   excluded: Color[];
   /** Couleur trouvée ici : information publique. */
   known: Color | null;
+  /** Accepte toutes les couleurs. */
+  tricolor: boolean;
+  /** Marqueur venu d'un autre joueur par un échange. */
+  foreign: boolean;
 }
 
 export interface PlayerStats {
@@ -70,12 +107,16 @@ export interface Player {
   deck: Card[];
   hand: Card[];
   discard: Card[];
+  /** Pile de destruction : cartes détruites et cartes à usage unique déjà utilisées. */
+  destroyed: Card[];
+  /** Marqueurs d'origine partis chez un adversaire, donc visibles. */
+  departed: Color[];
   board: Slot[];
   eliminated: boolean;
   stats: PlayerStats;
 }
 
-export type Phase = 'preparation' | 'jeu' | 'drame' | 'fin';
+export type Phase = 'preparation' | 'jeu' | 'effet' | 'drame' | 'fin';
 
 /** obligatoire : il faut poser une carte. choix : on vient de réussir, on peut continuer ou s'arrêter. */
 export type Step = 'obligatoire' | 'choix';
@@ -86,7 +127,7 @@ export interface LogEntry {
   id: number;
   turn: number;
   player: number | null;
-  kind: 'reussite' | 'echec' | 'attaque' | 'drame' | 'info' | 'fin';
+  kind: 'reussite' | 'echec' | 'attaque' | 'effet' | 'drame' | 'info' | 'fin';
   text: string;
 }
 
@@ -103,6 +144,10 @@ export interface GameState {
   drameCounter: number;
   dramesTotal: number;
   apocalypse: boolean;
+  effect: PendingEffect | null;
+  /** La carte posée a rempli le plateau : le Drame suit son effet. */
+  boardFilled: boolean;
+  extraTurn: boolean;
   /** Joueurs qui doivent encore agir (préparation ou Drame). */
   queue: number[];
   players: Player[];
@@ -118,5 +163,7 @@ export type Action =
   | { type: 'placer'; markers: Color[] }
   /** attack : la carte vise le dominant au lieu de rapporter des points. */
   | { type: 'poser'; cardId: string; slot: number; attack?: boolean }
+  /** Terminer son tour, ou renoncer à la suite d'un effet. */
   | { type: 'passer' }
+  | { type: 'cibler'; target: Target }
   | { type: 'retirer'; slot: number };
