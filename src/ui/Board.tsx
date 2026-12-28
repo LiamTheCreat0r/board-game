@@ -4,6 +4,7 @@ import type { Player, Slot } from '../engine/types';
 import { Avatar } from './Avatar';
 import { CardFace } from './CardView';
 import { Shape } from './Shape';
+import { Pawn, Tray } from './Tray';
 
 interface SlotViewProps {
   slot: Slot;
@@ -35,7 +36,7 @@ function SlotView({ slot, index, dropId, hideMarker, onClick, actionLabel }: Slo
           </span>
         )
       )}
-      <span className="pawn">{marker ? <Shape color={marker} /> : '?'}</span>
+      <Pawn color={marker} />
     </>
   );
   const className = `slot${isDropTarget ? ' target' : ''}${onClick ? ' active' : ''}`;
@@ -84,13 +85,13 @@ export function Board(props: BoardProps) {
         </strong>
         {badge && <b className="badge">{badge}</b>}
       </header>
-      <div className="slots">
-        {player.board.map((slot, i) => {
+      <Tray
+        cell={(i) => {
+          if (!player.board[i]) return null;
           const active = activeSlots.includes(i);
           return (
             <SlotView
-              key={i}
-              slot={slot}
+              slot={player.board[i]}
               index={i}
               dropId={active && droppable ? `slot-${i}` : null}
               hideMarker={props.hideMarkers}
@@ -98,8 +99,8 @@ export function Board(props: BoardProps) {
               actionLabel={props.actionLabel}
             />
           );
-        })}
-      </div>
+        }}
+      />
       {props.onChoose && (
         <button type="button" className="primary choose" onClick={props.onChoose}>
           Choisir {player.name}

@@ -27,7 +27,7 @@ interface HandCardProps {
 
 export function HandCard({ card, offset, handSize, disabled, draggable, selected, onSelect }: HandCardProps) {
   const { ref, isDragging } = useDraggable({ id: card.id, disabled: !draggable });
-  const tilt = handSize > 5 ? 12 / handSize ** 1.5 : 5;
+  const tilt = handSize > 5 ? 8 / handSize ** 1.5 : 3;
   // L'inclinaison est portée par la carte, pas par l'élément que dnd kit déplace.
   const fan = { '--tilt': `${offset * tilt}deg`, '--drop': `${offset * offset * tilt}px` } as CSSProperties;
   return (

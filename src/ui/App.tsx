@@ -24,6 +24,20 @@ export function App() {
   };
   const pending = JSON.stringify(game.config) !== JSON.stringify(config);
 
+  const nav = (
+    <nav className="segmented">
+      {(Object.keys(TABS) as Tab[]).map((id) => (
+        <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}>
+          {TABS[id]}
+        </button>
+      ))}
+    </nav>
+  );
+
+  if (tab === 'partie') {
+    return <Table key={gameNumber} game={game} onChange={setGame} onNewGame={newGame} nav={nav} />;
+  }
+
   return (
     <main>
       <header className="top">
@@ -31,17 +45,9 @@ export function App() {
           {COLORS.map((color) => (
             <Shape key={color} color={color} mood="content" />
           ))}
-          <span>Prototype</span>
         </h1>
-        <nav className="segmented">
-          {(Object.keys(TABS) as Tab[]).map((id) => (
-            <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}>
-              {TABS[id]}
-            </button>
-          ))}
-        </nav>
+        {nav}
       </header>
-      {tab === 'partie' && <Table key={gameNumber} game={game} onChange={setGame} onNewGame={newGame} />}
       {tab === 'simulation' && <Simulation config={config} />}
       {tab === 'reglages' && (
         <>

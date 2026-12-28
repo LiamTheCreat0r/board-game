@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { markerSet } from '../engine/game';
 import { shuffle } from '../engine/rng';
 import { COLORS, type Color } from '../engine/types';
-import { Shape } from './Shape';
+import { Pawn, Tray } from './Tray';
 
 type Layout = (Color | null)[];
 
@@ -11,7 +11,7 @@ function DraggableMarker({ id, color, selected, onClick }: { id: string; color: 
   const { ref } = useDraggable({ id });
   return (
     <button ref={ref} type="button" className="marker" aria-pressed={selected} aria-label={`Marqueur ${color}`} onClick={onClick}>
-      <Shape color={color} mood="normal" />
+      <Pawn color={color} />
     </button>
   );
 }
@@ -93,10 +93,11 @@ export function MarkerSetup({ target, onDone }: { target: string; onDone(markers
             </button>
           </div>
         </div>
-        <div className="board">
-          <div className="slots">
-            {layout.map((color, i) => (
-              <Place key={i} index={i} onClick={() => selected && put(selected, i)}>
+        <Tray
+          cell={(i) => {
+            const color = layout[i];
+            return (
+              <Place index={i} onClick={() => selected && put(selected, i)}>
                 {color && (
                   <DraggableMarker
                     id={`pose:${i}`}
@@ -106,9 +107,9 @@ export function MarkerSetup({ target, onDone }: { target: string; onDone(markers
                   />
                 )}
               </Place>
-            ))}
-          </div>
-        </div>
+            );
+          }}
+        />
       </section>
     </DragDropProvider>
   );
